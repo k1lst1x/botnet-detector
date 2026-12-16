@@ -46,8 +46,8 @@ META = {
     "faculty": "ФАКУЛЬТЕТ КОМПЬЮТЕРНЫХ ТЕХНОЛОГИЙ И КИБЕРБЕЗОПАСНОСТИ",
     "department": "КАФЕДРА [НАЗВАНИЕ КАФЕДРЫ]",
     "head": "[Фамилия И.О.]",
-    "student": "[Фамилия И.О.]",
-    "advisor": "[Фамилия И.О.]",
+    "students": ["Кунболат Султан", "Балгабай Асет", "Багытжанов Калмухаммед"],
+    "advisor": "Абдулла Исламбек",
     "advisor_title": "[учёная степень, должность]",
     "title": "Разработка системы обнаружения скоординированных бот-сетей в социальных сетях "
              "на основе анализа поведенческих и сетевых признаков",
@@ -321,7 +321,8 @@ class Builder:
         d = self.doc
         for line in (META["ministry"], META["university"], META["faculty"]):
             center(d, line)
-        para(d, META["student"], indent=Cm(0), align=WD_ALIGN_PARAGRAPH.LEFT, before=110)
+        for i, name in enumerate(META["students"]):
+            para(d, name, indent=Cm(0), align=WD_ALIGN_PARAGRAPH.LEFT, before=110 if i == 0 else 0)
         center(d, META["title"], bold=True, before=70)
         center(d, META["kind"], before=40)
         center(d, f"Образовательная программа: {META['program']}", bold=True, before=40)
@@ -341,9 +342,9 @@ class Builder:
         center(d, META["title"], bold=True, before=16)
         center(d, f"Образовательная программа: {META['program']}", bold=True, before=16)
         rows = [
-            ["Выполнил:", "", ""],
-            [META["student"], "____________", "«____» ____________ 20____ г."],
-            ["", "(подпись)", ""],
+            ["Выполнили:", "", ""],
+            *[row for name in META["students"]
+              for row in ([name, "____________", "«____» ____________ 20____ г."], ["", "(подпись)", ""])],
             ["Научный руководитель:", "", ""],
             [f"{META['advisor']}, {META['advisor_title']}", "____________", "«____» ____________ 20____ г."],
             ["", "(подпись)", ""],
@@ -351,7 +352,8 @@ class Builder:
         para(d, "", before=30)
         t = make_table(d, rows, [6.0, 3.5, 7.5], size=14, header=False, borders=False,
                        aligns=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT])
-        for r in (2, 5):
+        n = len(META["students"])
+        for r in [2 + 2 * i for i in range(n)] + [2 * n + 3]:
             for p in t.cell(r, 1).paragraphs:
                 for run in p.runs:
                     run.font.size = Pt(10)
@@ -364,7 +366,7 @@ class Builder:
         center(d, "Кафедра [название кафедры]")
         para(d, f"Образовательная программа: {META['program']}", indent=Cm(0), before=16)
         center(d, "ЗАДАНИЕ НА ДИПЛОМНУЮ РАБОТУ", bold=True, before=16, after=16)
-        para(d, f"Обучающийся: **{META['student']}**", indent=Cm(0))
+        para(d, f"Обучающиеся: **{', '.join(META['students'])}**", indent=Cm(0))
         para(d, f"Тема дипломной работы: **{META['title']}**", indent=Cm(0), before=8, align=WD_ALIGN_PARAGRAPH.LEFT)
         para(d, "Утверждена приказом МУИТ № ______ от «____» ____________ 20____ г.", indent=Cm(0), before=8)
         para(d, "Срок сдачи законченной работы: «____» ____________ 20____ г.", indent=Cm(0), before=8)
@@ -377,16 +379,19 @@ class Builder:
                        ["Нормоконтроль", "", "", ""]], [3.5, 4.5, 4.5, 4.5], size=12)
         para(d, "Дата выдачи задания «____» ____________ 20____ г.", indent=Cm(0), before=16)
         para(d, "Научный руководитель ________________ (подпись)", indent=Cm(0), before=8)
-        para(d, "Задание принял к исполнению ________________ (подпись)", indent=Cm(0), before=8)
+        para(d, "Задание приняли к исполнению:", indent=Cm(0), before=8)
+        for name in META["students"]:
+            para(d, f"________________ {name}", indent=Cm(0), before=8)
 
     def schedule(self):
         d = self.doc
         center(d, "КАЛЕНДАРНЫЙ ПЛАН ВЫПОЛНЕНИЯ ДИПЛОМНОЙ РАБОТЫ", new_page=True, after=16)
-        para(d, f"Обучающийся: **{META['student']}**", indent=Cm(0))
+        para(d, f"Обучающиеся: **{', '.join(META['students'])}**", indent=Cm(0))
         para(d, f"Тема: **{META['title']}**", indent=Cm(0), after=16, align=WD_ALIGN_PARAGRAPH.LEFT)
         rows = [["№", "Этап работы", "Срок выполнения"]] + [[f"{i}", s, t] for i, (s, t) in enumerate(SCHEDULE, 1)]
         make_table(d, rows, [1.0, 11.0, 5.0], size=12)
-        para(d, f"Обучающийся ________________ {META['student']}", indent=Cm(0), before=32)
+        for i, name in enumerate(META["students"]):
+            para(d, f"Обучающийся ________________ {name}", indent=Cm(0), before=32 if i == 0 else 8)
         para(d, f"Научный руководитель ________________ {META['advisor']}", indent=Cm(0), before=16)
         para(d, "«____» ____________ 20____ г.", indent=Cm(0), before=16)
 

@@ -29,4 +29,6 @@ traag2019: V. A. Traag, L. Waltman, and N. J. van Eck, “From Louvain to Leiden
 liu2008: F. T. Liu, K. M. Ting, and Z.-H. Zhou, “Isolation forest,” in *Proc. 8th IEEE Int. Conf. Data Min. (ICDM)*, 2008, pp. 413–422.
 cresci2017: S. Cresci, R. Di Pietro, M. Petrocchi, A. Spognardi, and M. Tesconi, “The paradigm-shift of social spambots: Evidence, theories, and tools for the arms race,” in *Proc. 26th Int. Conf. World Wide Web Companion*, 2017, pp. 963–972.
 saito2015: T. Saito and M. Rehmsmeier, “The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,” *PLoS ONE*, vol. 10, no. 3, Art. no. e0118432, 2015.
+imperva2026: Thales Imperva, “2026 Bad Bot Report: Bots in the agentic age,” 2026. [Online]. Available: https://www.imperva.com/resources/resource-library/reports/2026-bad-bot-report/ (accessed Dec. 9, 2026).
+ng2025: L. H. X. Ng and K. M. Carley, “A global comparison of social media bot and human characteristics,” *Sci. Rep.*, vol. 15, Art. no. 10973, 2025.
 kz_law: Закон Республики Казахстан от 21 мая 2013 года № 94-V «О персональных данных и их защите».
