@@ -1,0 +1,132 @@
+{% extends "core/base.html" %}
+{% block title %}Разметка Threads{% endblock %}
+{% block content %}
+<section class="head">
+  <div>
+    <p class="eyebrow">валидация threads · слепая разметка · координатор</p>
+    <h1>Разметка профилей Threads</h1>
+  </div>
+  <a href="{% url 'engine_jobs' %}" class="btn ghost">К анализу данных</a>
+</section>
+
+<p class="muted">Рабочее место для ручной слепой разметки книг <code>reviewer-1.xlsx</code> / <code>reviewer-2.xlsx</code> (профили R001–R200 без показа оценок модели) и модуль координатора для расчёта согласованности (коэффициент Коэна κ), разбора расхождений, сравнения с LLM и оценки качества модели на Threads.</p>
+
+<div class="grid2 forms">
+  <section class="card">
+    <h2>1. Слепая разметка (для разметчика)</h2>
+    <p class="muted small">Загрузите книгу <code>reviewer-N.xlsx</code>. Интерфейс скрывает любые оценки модели и показывает только код профиля, поля листа «Разметка», сообщения из «Материалы» и «Инструкция».</p>
+    <form method="post" action="{% url 'labeling_upload' %}" enctype="multipart/form-data" class="stack">
+      {% csrf_token %}
+      <label>Название (необязательно)
+        <input type="text" name="title" maxlength="200" placeholder="Например: Разметчик 1 — пилот">
+      </label>
+      <label>Файл .xlsx
+        <input type="file" name="workbook" accept=".xlsx" required>
+      </label>
+      <div class="inline">
+        <button class="btn">Открыть в слепом режиме</button>
+      </div>
+    </form>
+    <form method="post" action="{% url 'labeling_demo' %}" style="margin-top: 12px;">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="reviewer">
+      <button class="btn ghost small">Создать учебную книгу (демо 40)</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>2. Сверка и оценка (для координатора)</h2>
+    <p class="muted small">Загрузите сданные книги <code>reviewer-1-done.xlsx</code> и <code>reviewer-2-done.xlsx</code>. Файлы <code>llm-annotator.xlsx</code> и <code>coordinator-key.json</code> можно прикрепить сразу или после сверки.</p>
+    <form method="post" action="{% url 'labeling_coordinator_create' %}" enctype="multipart/form-data" class="stack">
+      {% csrf_token %}
+      <label>Название проверки
+        <input type="text" name="title" maxlength="200" placeholder="Пилот Threads · 200 профилей">
+      </label>
+      <label>Разметчик 1 (<code>reviewer-1-done.xlsx</code>)
+        <input type="file" name="r1_file" accept=".xlsx" required>
+      </label>
+      <label>Разметчик 2 (<code>reviewer-2-done.xlsx</code>)
+        <input type="file" name="r2_file" accept=".xlsx" required>
+      </label>
+      <label>Разметка LLM (<code>llm-annotator.xlsx</code>, опционально)
+        <input type="file" name="llm_file" accept=".xlsx">
+      </label>
+      <label>Ключ координатора (<code>coordinator-key.json</code>, опционально)
+        <input type="file" name="key_file" accept=".json">
+      </label>
+      <button class="btn">Запустить сверку координатора</button>
+    </form>
+    <form method="post" action="{% url 'labeling_demo' %}" style="margin-top: 12px;">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="coordinator">
+      <button class="btn ghost small">Создать демо-сдачу координатора</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Мои книги разметки</h2>
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Книга</th>
+        <th>Файл</th>
+        <th>Калибровка (R001–R020)</th>
+        <th>Всего размечено</th>
+        <th>Обновлена</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in batches %}
+      <tr>
+        <td><a href="{% url 'labeling_batch' b.obj.pk %}">{{ b.obj.title }}</a></td>
+        <td class="mono small">{{ b.obj.filename|default:"—" }}</td>
+        <td class="mono">{{ b.cal_done }} / {{ b.cal_total }}</td>
+        <td class="mono">{{ b.done }} / {{ b.total }}</td>
+        <td class="muted small">{{ b.obj.updated_at|date:"d.m.Y H:i" }}</td>
+        <td class="inline">
+          <a href="{% url 'labeling_batch' b.obj.pk %}" class="btn ghost small">Размечать</a>
+          <a href="{% url 'labeling_export_batch' b.obj.pk %}" class="btn ghost small">Скачать {{ b.export_name }}</a>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="6" class="muted">Загруженных книг пока нет. Загрузите <code>reviewer-N.xlsx</code> или создайте учебную книгу.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Сессии координатора</h2>
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Проверка</th>
+        <th>Файлы разметчиков</th>
+        <th>LLM / Ключ</th>
+        <th>Обновлена</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in sessions %}
+      <tr>
+        <td><a href="{% url 'labeling_coordinator' s.pk %}">{{ s.title }}</a></td>
+        <td class="mono small">{{ s.r1_filename }} · {{ s.r2_filename }}</td>
+        <td class="small">
+          {% if s.llm_filename %}<span class="tag human">LLM</span>{% endif %}
+          {% if s.key_filename %}
+            {% if s.key_revealed %}<span class="tag bot">Ключ раскрыт</span>{% else %}<span class="tag">Ключ скрыт</span>{% endif %}
+          {% endif %}
+        </td>
+        <td class="muted small">{{ s.updated_at|date:"d.m.Y H:i" }}</td>
+        <td><a href="{% url 'labeling_coordinator' s.pk %}" class="btn ghost small">Открыть отчёт</a></td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="muted">Сессий координатора пока нет.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

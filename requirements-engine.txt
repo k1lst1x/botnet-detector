@@ -14,3 +14,4 @@ xgboost-cpu>=2.1,<4; platform_system == 'Linux'
 xgboost>=2.1,<4; platform_system != 'Linux'
 networkx>=3.3,<4
 scipy>=1.11,<2
+openpyxl>=3.1,<4

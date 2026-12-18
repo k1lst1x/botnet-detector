@@ -81,3 +81,61 @@ class EngineGroup(models.Model):
     class Meta:
         ordering = ['-flagged', '-size', '-mean_weight']
         constraints = [models.UniqueConstraint(fields=['source_job', 'group_id'], name='crm_job_group')]
+
+
+class LabelingBatch(models.Model):
+    """Owner-scoped blind XLSX workbook uploaded by a reviewer."""
+
+    owner = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="labeling_batches")
+    title = models.CharField(max_length=200)
+    filename = models.CharField(max_length=200, blank=True)
+    source_xlsx = models.BinaryField()
+    instructions = models.JSONField(default=list, blank=True)
+    label_choices = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class LabelingItem(models.Model):
+    """One anonymized R001–R200 profile inside a reviewer's blind batch."""
+
+    batch = models.ForeignKey(LabelingBatch, on_delete=models.CASCADE, related_name="items")
+    row_order = models.PositiveIntegerField()
+    code = models.CharField(max_length=32)
+    is_calibration = models.BooleanField(default=False)
+    label = models.CharField(max_length=32, blank=True)
+    reason = models.TextField(blank=True)
+    profile_fields = models.JSONField(default=list, blank=True)
+    materials = models.JSONField(default=list, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["row_order", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["batch", "code"], name="labeling_batch_code")
+        ]
+
+
+class CoordinatorSession(models.Model):
+    """Coordinator agreement, adjudication, LLM comparison, and key unblinding session."""
+
+    owner = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="coordinator_sessions")
+    title = models.CharField(max_length=200)
+    r1_filename = models.CharField(max_length=200, blank=True)
+    r2_filename = models.CharField(max_length=200, blank=True)
+    llm_filename = models.CharField(max_length=200, blank=True)
+    key_filename = models.CharField(max_length=200, blank=True)
+    r1_payload = models.JSONField(default=list)
+    r2_payload = models.JSONField(default=list)
+    llm_payload = models.JSONField(default=list, blank=True)
+    key_payload = models.JSONField(null=True, blank=True)
+    adjudications = models.JSONField(default=dict, blank=True)
+    key_revealed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
