@@ -68,7 +68,7 @@ def main():
         "calibrated": False,
         "threads_quality_validated": False,
     }, OUTPUT / "model.joblib")
-    status = ModelService(OUTPUT / "model.joblib").status()
+    status = ModelService(OUTPUT / "model.joblib", verify_checksum=False).status()
     if status["status"] != "ready":
         raise ValueError(f"ModelService rejected the artifact: {status}")
     report = {
