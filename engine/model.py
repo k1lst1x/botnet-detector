@@ -1,10 +1,12 @@
 """Explicit offline training; inference never fits or substitutes heuristics."""
 
+from collections.abc import Collection
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
+import re
 
 import joblib
 import numpy as np
@@ -32,8 +34,36 @@ from .features import (
 )
 
 
+MODELS_DOC = Path(__file__).resolve().parents[1] / "docs" / "MODELS.md"
+_TRUSTED_ROW_RE = re.compile(
+    r"^\|\s*`([^`/]+/)`\s*\|.*?`([0-9a-fA-F]{64})`\s*\|",
+    re.MULTILINE,
+)
+
+
 class ModelUnavailable(RuntimeError):
     pass
+
+
+def file_sha256(path: Path) -> str:
+    """Compute SHA256 hex digest without executing pickle/joblib payloads."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def trusted_model_hashes(models_doc: Path | None = None) -> dict[str, str]:
+    """Return {sha256: model_name} parsed from the active table in docs/MODELS.md."""
+    doc = Path(models_doc) if models_doc is not None else MODELS_DOC
+    if not doc.is_file():
+        return {}
+    text = doc.read_text(encoding="utf-8")
+    return {
+        digest.lower(): folder.rstrip("/")
+        for folder, digest in _TRUSTED_ROW_RE.findall(text)
+    }
 
 
 def matrix(rows, names):
@@ -47,13 +77,28 @@ def matrix(rows, names):
 
 
 class ModelService:
-    def __init__(self, path: Path):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        trusted_hashes: Collection[str] | None = None,
+        verify_checksum: bool = True,
+    ):
         self.path = Path(path)
         self.bundle = None
         self.reason = "model_not_ready"
         if self.path.is_file():
+            if verify_checksum:
+                allowed = (
+                    {h.lower() for h in trusted_hashes}
+                    if trusted_hashes is not None
+                    else set(trusted_model_hashes())
+                )
+                if file_sha256(self.path) not in allowed:
+                    self.reason = "model_incompatible"
+                    return
             try:
-                # Only operator-controlled artifacts are trusted; no upload-model endpoint.
+                # Checksum verified above (or explicitly bypassed for build-time tests).
                 bundle = joblib.load(self.path)
                 names = bundle["features"]
                 allowed = {

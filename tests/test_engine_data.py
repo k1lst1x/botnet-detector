@@ -118,6 +118,10 @@ def test_malformed_artifact_is_not_reported_ready(tmp_path):
         class_path,
     )
     assert ModelService(class_path).status()["status"] == "model_incompatible"
+    assert (
+        ModelService(class_path, verify_checksum=False).status()["status"]
+        == "model_incompatible"
+    )
 
 
 def test_preparation_unknown_split_is_rejected(tmp_path):
@@ -146,6 +150,49 @@ def test_unfitted_classifier_artifact_is_rejected_before_readiness(tmp_path):
         },
         path,
     )
+    assert (
+        ModelService(path, verify_checksum=False).status()["status"]
+        == "model_incompatible"
+    )
+
+
+def test_model_service_accepts_only_checksum_listed_in_models_doc(tmp_path, monkeypatch):
+    import joblib
+    import numpy as np
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import make_pipeline
+    from xgboost import XGBClassifier
+
+    import engine.model as model_mod
+    from engine.features import PROFILE_V2_FEATURES, PROFILE_VERSION
+
+    rng = np.random.default_rng(7)
+    X = rng.random((40, len(PROFILE_V2_FEATURES)))
+    y = (X[:, 0] > 0.5).astype(int)
+    pipe = make_pipeline(
+        SimpleImputer(keep_empty_features=True),
+        XGBClassifier(n_estimators=2, max_depth=2),
+    ).fit(X, y)
+    path = tmp_path / "model.joblib"
+    joblib.dump(
+        {
+            "model": pipe,
+            "features": PROFILE_V2_FEATURES,
+            "feature_version": PROFILE_VERSION,
+            "feature_set": "profile",
+            "model_version": "trusted-test",
+            "threshold": 0.5,
+            "required_observed_features": ["followers_log1p", "bio_present"],
+        },
+        path,
+    )
+    digest = model_mod.file_sha256(path)
+    doc = tmp_path / "MODELS.md"
+    doc.write_text(f"| `trusted-test/` | test | `{digest}` |\n", encoding="utf-8")
+    monkeypatch.setattr(model_mod, "MODELS_DOC", doc)
+    assert ModelService(path).status()["status"] == "ready"
+    with path.open("ab") as f:
+        f.write(b"\0")
     assert ModelService(path).status()["status"] == "model_incompatible"
 
 
