@@ -38,10 +38,11 @@ def _custom_workbook_bytes() -> bytes:
     ws.append(["R021", "gamma_user", "", "", 55])
 
     ws_mat = wb.create_sheet("Материалы")
-    ws_mat.append(["Профиль", "Дата", "Сообщение", "Threads"])
+    ws_mat.append(["Профиль", "Источник", "Публикация, UTC", "Текст публикации", "В Threads"])
     ws_mat.append(
         [
             "R001",
+            "ветка 1",
             "2026-12-10T10:00:00Z",
             "Скидка по ссылке!",
             '=HYPERLINK("https://www.threads.net/@alpha_user/post/1", "Открыть")',
@@ -50,6 +51,7 @@ def _custom_workbook_bytes() -> bytes:
     ws_mat.append(
         [
             "R002",
+            "ветка 2",
             "2026-12-10T11:00:00Z",
             "Отличный совет по ремонту",
             "javascript:alert(1)",
@@ -57,6 +59,8 @@ def _custom_workbook_bytes() -> bytes:
     )
 
     ws_inst = wb.create_sheet("Инструкция")
+    ws_inst.append(["x", "Как размечать профили"])
+    ws_inst.append(["Инструкция"])
     ws_inst.append(["Правило 1", "Смотрим на связность ответов"])
 
     out = BytesIO()
@@ -74,7 +78,12 @@ def test_parse_custom_workbook_hyperlink_and_roundtrip_export():
     assert wb.items[1].label == LABEL_HUMAN
     assert wb.items[0].materials[0].url == "https://www.threads.net/@alpha_user/post/1"
     assert wb.items[0].materials[0].link_label == "Открыть"
-    assert wb.instructions == ["Правило 1 — Смотрим на связность ответов"]
+    assert wb.items[0].materials[0].created_at == "2026-12-10T10:00:00Z"
+    assert wb.items[0].materials[0].post_type == "ветка 1"
+    assert wb.instructions == [
+        "Как размечать профили",
+        "Правило 1 — Смотрим на связность ответов",
+    ]
 
     done_bytes = export_done_workbook(raw, {"R021": (LABEL_UNCERTAIN, "Мало постов")})
     reparsed = parse_reviewer_workbook(done_bytes)
@@ -84,7 +93,7 @@ def test_parse_custom_workbook_hyperlink_and_roundtrip_export():
     assert by_code["R021"].reason == "Мало постов"
     # Verify non-target columns and formula hyperlinks survived untouched.
     raw_wb = load_workbook(BytesIO(done_bytes), data_only=False)
-    assert raw_wb["Материалы"].cell(2, 4).value.startswith("=HYPERLINK(")
+    assert raw_wb["Материалы"].cell(2, 5).value.startswith("=HYPERLINK(")
     assert raw_wb["Разметка профилей"].cell(5, 5).value == 55
 
 
@@ -145,6 +154,39 @@ def test_coordinator_pipeline_agreement_llm_and_stratified_metrics(tmp_path):
         json.dumps([{"code": "R1", "stratum": "priority", "model_score": 0.9, "handle": "u1"}])
     )
     assert "R001" in list_key.entries and list_key.entries["R001"].queue == "priority"
+
+    # Test real pilot coordinator-key.json schema (model, sampling.population_by_decision, review_id, model_decision)
+    pilot_key = parse_coordinator_key(
+        json.dumps(
+            {
+                "model": {"status": "ready", "model_version": "profile-review-v2"},
+                "sampling": {
+                    "population_by_decision": {"standard_review": 1594, "priority_review": 698}
+                },
+                "records": [
+                    {
+                        "review_id": "R001",
+                        "external_user_id": "101",
+                        "model_decision": "standard_review",
+                        "score": 0.21,
+                        "threshold": 0.4543,
+                    },
+                    {
+                        "review_id": "R002",
+                        "external_user_id": "102",
+                        "model_decision": "priority_review",
+                        "score": 0.82,
+                        "threshold": 0.4543,
+                    },
+                ],
+            }
+        )
+    )
+    assert pilot_key.model_version == "profile-review-v2"
+    assert pilot_key.threshold == pytest.approx(0.4543)
+    assert (pilot_key.population_priority, pilot_key.population_standard) == (698, 1594)
+    assert pilot_key.entries["R001"].queue == "standard"
+    assert pilot_key.entries["R002"].queue == "priority"
 
     # End-to-end CLI smoke test
     for name, content in pkg.items():

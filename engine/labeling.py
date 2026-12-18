@@ -224,9 +224,21 @@ def _parse_materials_sheet(ws) -> dict[str, list[WorkbookMaterial]]:
         code_col = _infer_code_col(ws, header_row, max_col)
     if code_col is None:
         return {}
-    time_col = _match_col(headers, ("дата", "время", "created_at", "timestamp"), ("дат", "врем", "created"))
-    text_col = _match_col(headers, ("текст", "сообщение", "публикация", "пост", "text"), ("текст", "сообщ", "пост", "text"))
-    type_col = _match_col(headers, ("тип", "post_type", "вид"), ("тип", "type"))
+    time_col = _match_col(
+        headers,
+        ("дата", "время", "публикация, utc", "created_at", "timestamp"),
+        ("дат", "врем", "created", "utc"),
+    )
+    text_col = _match_col(
+        headers,
+        ("текст", "текст публикации", "сообщение", "публикация", "пост", "text"),
+        ("текст", "сообщ", "пост", "text"),
+    )
+    type_col = _match_col(
+        headers,
+        ("тип", "источник", "post_type", "вид"),
+        ("тип", "источ", "type"),
+    )
     url_col = _match_col(headers, ("ссылка", "открыть", "url", "link", "permalink"), ("ссыл", "откры", "url", "link", "threads"))
 
     grouped: dict[str, list[WorkbookMaterial]] = defaultdict(list)
@@ -301,8 +313,11 @@ def _parse_instructions_sheet(ws) -> list[str]:
     for row in range(1, (ws.max_row or 0) + 1):
         parts = [_cell_display(ws.cell(row, col).value) for col in range(1, (ws.max_column or 1) + 1)]
         parts = [p for p in parts if p]
-        if parts:
-            lines.append(" — ".join(parts))
+        if len(parts) > 1 and parts[0].casefold() == "x":
+            parts = parts[1:]
+        if not parts or parts == ["Инструкция"]:
+            continue
+        lines.append(" — ".join(parts))
     return lines or list(DEFAULT_INSTRUCTIONS)
 
 
@@ -500,12 +515,26 @@ def parse_coordinator_key(raw: bytes | str | dict | list) -> CoordinatorKey:
     global_threshold: float | None = None
 
     if isinstance(data, dict):
-        model_version = _clean_text(data.get("model_version"))
+        model_info = data.get("model") if isinstance(data.get("model"), dict) else {}
+        model_version = _clean_text(data.get("model_version") or model_info.get("model_version"))
         global_threshold = _opt_float(data.get("threshold"))
         pop = data.get("population") or data.get("strata") or {}
+        if not isinstance(pop, dict) or not pop:
+            sampling = data.get("sampling") if isinstance(data.get("sampling"), dict) else {}
+            pop = sampling.get("population_by_decision") if isinstance(sampling.get("population_by_decision"), dict) else {}
         if isinstance(pop, dict):
-            pop_priority = _opt_int(pop.get("priority") or pop.get("priority_total") or pop.get("n_priority"))
-            pop_standard = _opt_int(pop.get("standard") or pop.get("standard_total") or pop.get("n_standard"))
+            pop_priority = _opt_int(
+                pop.get("priority")
+                or pop.get("priority_review")
+                or pop.get("priority_total")
+                or pop.get("n_priority")
+            )
+            pop_standard = _opt_int(
+                pop.get("standard")
+                or pop.get("standard_review")
+                or pop.get("standard_total")
+                or pop.get("n_standard")
+            )
         pop_priority = pop_priority or _opt_int(data.get("population_priority"))
         pop_standard = pop_standard or _opt_int(data.get("population_standard"))
 
@@ -532,7 +561,13 @@ def parse_coordinator_key(raw: bytes | str | dict | list) -> CoordinatorKey:
         iterable = [r for r in records if isinstance(r, dict)]
 
     for rec in iterable:
-        raw_code = rec.get("code") or rec.get("id") or rec.get("r_code") or rec.get("anon_id")
+        raw_code = (
+            rec.get("code")
+            or rec.get("review_id")
+            or rec.get("id")
+            or rec.get("r_code")
+            or rec.get("anon_id")
+        )
         if not raw_code:
             continue
         code = normalize_code(raw_code)
@@ -542,13 +577,15 @@ def parse_coordinator_key(raw: bytes | str | dict | list) -> CoordinatorKey:
         threshold = _opt_float(rec.get("threshold"))
         if threshold is None:
             threshold = global_threshold
+        elif global_threshold is None:
+            global_threshold = threshold
         raw_queue = (
             rec.get("queue")
             if "queue" in rec
             else rec.get("stratum", rec.get("bucket", rec.get("source_queue")))
         )
-        if raw_queue is None and "decision" in rec:
-            raw_queue = rec.get("decision")
+        if raw_queue is None:
+            raw_queue = rec.get("model_decision", rec.get("decision"))
         queue = _norm_queue(raw_queue, score, threshold)
         raw_group = rec.get("group_flagged", rec.get("in_flagged_group"))
         entries[code] = CoordinatorKeyEntry(
@@ -556,7 +593,7 @@ def parse_coordinator_key(raw: bytes | str | dict | list) -> CoordinatorKey:
             queue=queue,
             score=score,
             threshold=threshold,
-            decision=_clean_text(rec.get("decision")),
+            decision=_clean_text(rec.get("decision") or rec.get("model_decision")),
             external_user_id=_clean_text(rec.get("external_user_id") or rec.get("user_id") or rec.get("account_id")),
             username=_clean_text(rec.get("username") or rec.get("handle")),
             group_flagged=bool(raw_group) if raw_group is not None else None,
