@@ -13,7 +13,7 @@ def test_real_review_artifact_requires_complete_profile_and_scores_without_posts
     from engine.contracts import Dataset
     from engine.inference import analyze_dataset
     from tests.test_engine_features import sample
-    path=Path('media/models/review-mvp-v1/model.joblib')
+    path=Path('media/models/review-profile-v2/model.joblib')
     if not path.exists():pytest.skip('Local trained artifact unavailable')
     model=ModelService(path)
     a,_,obs=sample(False)

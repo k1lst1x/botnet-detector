@@ -2,3 +2,4 @@
 pytest>=8,<10
 pytest-django>=4.9,<5
 ruff>=0.9,<1
+pandas==2.3.3

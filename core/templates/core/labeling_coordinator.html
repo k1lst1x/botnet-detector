@@ -126,6 +126,9 @@
     </details>
     {% endif %}
 
+    {% if session.key_revealed %}
+    <p>Итог зафиксирован — {{ d.final_label }} · {{ d.final_reason }}</p>
+    {% else %}
     <form method="post" action="{% url 'labeling_coordinator_adjudicate' session.pk %}" class="inline">
       {% csrf_token %}
       <input type="hidden" name="code" value="{{ d.code }}">
@@ -138,6 +141,7 @@
       <input type="text" name="reason" value="{{ d.final_reason }}" placeholder="Причина итоговой метки" style="flex: 1; min-width: 240px;">
       <button class="btn ghost small">Сохранить итог</button>
     </form>
+    {% endif %}
   </div>
   {% empty %}
   <p class="muted">Расхождений между разметчиками нет.</p>
@@ -146,6 +150,7 @@
 
 <section class="card">
   <h2>3. Сравнение с языковой моделью (<code>llm-annotator.xlsx</code>)</h2>
+  {% if session.review_error %}<p>{{ session.review_error }}</p>{% endif %}
   {% if llm_report %}
   <div class="stats">
     <div class="stat"><span class="k">Сравнено</span><span class="v">{{ llm_report.n_compared }}</span></div>
@@ -155,7 +160,7 @@
   </div>
   <p class="small muted">По определённым человеческим меткам (n={{ llm_report.definitive_bot_metrics.n }}): precision = <b class="mono">{{ llm_report.definitive_bot_metrics.precision|num3 }}</b>, recall = <b class="mono">{{ llm_report.definitive_bot_metrics.recall|num3 }}</b>, F1 = <b class="mono">{{ llm_report.definitive_bot_metrics.f1|num3 }}</b>.</p>
   {% else %}
-  <p class="small muted">Файл <code>llm-annotator.xlsx</code> пока не прикреплён.</p>
+  {% if not session.llm_payload %}<p class="small muted">Файл <code>llm-annotator.xlsx</code> пока не прикреплён.</p>{% endif %}
   <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}" enctype="multipart/form-data" class="inline">
     {% csrf_token %}
     <input type="hidden" name="action" value="attach">
@@ -181,7 +186,7 @@
   <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="reveal">
-    <button class="btn">Раскрыть ключ и посчитать метрики модели</button>
+    <button class="btn" {% if session.review_error %}disabled{% endif %}>Раскрыть ключ и посчитать метрики модели</button>
   </form>
   {% else %}
   <div class="inline" style="justify-content: space-between; margin-bottom: 12px;">
@@ -201,6 +206,7 @@
   </div>
 
   <p>
+    {% if model_report.score_threshold %}По порогу без группового правила — precision {{ model_report.score_threshold.precision_priority|num3 }}, recall {{ model_report.score_threshold.recall_priority|num3 }}.<br>{% endif %}
     Ориентир качества очереди (precision ≥ 0,70 по SPEC §5.3):
     {% if model_report.target_precision_met %}<span class="tag human">выполнен</span>
     {% elif model_report.target_precision_met is False %}<span class="tag bot">ниже ориентира</span>

@@ -22,3 +22,11 @@ engine.sqlite3
 
 # Сгенерированные файлы диплома (собираются thesis/build_pdf.py)
 thesis/build/
+
+# Private pilot workbooks, adjudication and coordinator exports
+reviewer-*.xlsx
+llm-annotator.xlsx
+coordinator-key.json
+adjudicated.json
+threads-adjudicated.xlsx
+threads-labeling-report.*

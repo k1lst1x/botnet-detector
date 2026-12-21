@@ -102,7 +102,7 @@ def test_cohen_kappa_matches_sklearn():
     b = [LABEL_BOT, LABEL_HUMAN, LABEL_UNCERTAIN, LABEL_UNCERTAIN, LABEL_HUMAN, LABEL_HUMAN]
     expected = cohen_kappa_score(a, b, labels=list(CANONICAL_LABELS))
     assert cohen_kappa(a, b, CANONICAL_LABELS) == pytest.approx(expected)
-    assert cohen_kappa([LABEL_BOT, LABEL_BOT], [LABEL_BOT, LABEL_BOT], CANONICAL_LABELS) == 1.0
+    assert cohen_kappa([LABEL_BOT, LABEL_BOT], [LABEL_BOT, LABEL_BOT], CANONICAL_LABELS) is None
     assert cohen_kappa([], [], CANONICAL_LABELS) is None
 
 
@@ -142,6 +142,11 @@ def test_coordinator_pipeline_agreement_llm_and_stratified_metrics(tmp_path):
     assert llm_cmp["n_compared"] == 38  # 2 unresolved disagreements without adjudication
     assert 0 <= llm_cmp["kappa_bot_vs_rest"] <= 1
 
+    with pytest.raises(ValueError, match="итоговой"):
+        evaluate_detection_model(final_labels, key)
+    for code in ("R015", "R025"):
+        adj[code] = {"label": r1[code].label, "reason": "Проверено"}
+    final_labels = resolve_final_labels(r1, r2, adj)
     model_eval = evaluate_detection_model(final_labels, key, r1_items=r1, n_bootstrap=100, seed=42)
     assert model_eval["definitive"]["precision_priority"] >= 0.70
     assert model_eval["target_precision_met"] is True
@@ -191,6 +196,10 @@ def test_coordinator_pipeline_agreement_llm_and_stratified_metrics(tmp_path):
     # End-to-end CLI smoke test
     for name, content in pkg.items():
         (tmp_path / name).write_bytes(content)
+    with pytest.raises(SystemExit):
+        eval_cli_main(["--r1", str(tmp_path / "reviewer-1.xlsx"), "--r2", str(tmp_path / "reviewer-2.xlsx"),
+                       "--key", str(tmp_path / "coordinator-key.json")])
+    (tmp_path / "adj.json").write_text(json.dumps(adj))
     out_json = tmp_path / "report.json"
     out_md = tmp_path / "report.md"
     eval_cli_main(
@@ -199,6 +208,7 @@ def test_coordinator_pipeline_agreement_llm_and_stratified_metrics(tmp_path):
             "--r2", str(tmp_path / "reviewer-2.xlsx"),
             "--llm", str(tmp_path / "llm-annotator.xlsx"),
             "--key", str(tmp_path / "coordinator-key.json"),
+            "--adjudicated", str(tmp_path / "adj.json"),
             "--bootstrap", "100",
             "--output-json", str(out_json),
             "--output-md", str(out_md),
@@ -262,7 +272,16 @@ def test_blind_labeling_and_coordinator_django_workflow_and_isolation(client):
     assert "Раскрыть ключ" in coord_html
     assert "ROC-AUC" not in coord_html
 
-    # Adjudicate R004 and reveal key.
+    base = f"/engine/labeling/coordinator/{session.pk}/"
+    client.post(base + "key/", {"action": "reveal"})
+    client.post(base + "adjudicate/", {"code": "R004", "label": LABEL_BOT})
+    session.refresh_from_db()
+    assert not session.key_revealed and not session.adjudications
+    blind = client.get(base + "export/json/").json()
+    assert not blind.get("model_evaluation") and not blind.get("llm_comparison")
+    for code in ("R015", "R025"):
+        client.post(base + "adjudicate/", {"code": code, "label": LABEL_HUMAN, "reason": "Проверено"})
+
     client.post(
         f"/engine/labeling/coordinator/{session.pk}/adjudicate/",
         {"code": "R004", "label": LABEL_BOT, "reason": "Сверка: спам-ссылка"},
@@ -303,3 +322,54 @@ def test_blind_labeling_and_coordinator_django_workflow_and_isolation(client):
         {"action": "reveal"},
     ).status_code == 404
     assert client.get(f"/engine/labeling/coordinator/{session.pk}/export/json/").status_code == 404
+
+
+def test_metrics_validate_codes_and_separate_score_from_queue():
+    row = {"code": "R1", "queue": "priority", "score": 0.2, "threshold": 0.5}
+    with pytest.raises(ValueError, match="Повторяющийся"):
+        parse_coordinator_key([row, dict(row, code="R001")])
+    with pytest.raises(ValueError, match="Неконечное"):
+        parse_coordinator_key([dict(row, score="nan")])
+    key = parse_coordinator_key([row])
+    with pytest.raises(ValueError, match="не совпадают"):
+        evaluate_detection_model({"R002": LABEL_HUMAN}, key)
+    report = evaluate_detection_model({"R001": LABEL_HUMAN}, key)
+    assert report["definitive"]["fp"] == 1
+    assert report["definitive"]["recall_priority"] is None
+    assert report["score_threshold"]["tn"] == 1
+    assert report["score_threshold"]["precision_priority"] is None
+
+
+def test_full_size_synthetic_pilot():
+    from sklearn.metrics import average_precision_score, precision_score, recall_score, roc_auc_score
+    from engine.labeling import validate_review
+
+    pkg = generate_demo_labeling_package(n_items=200, prefill_done=True)
+    r1, r2, llm = [
+        {row.code: row for row in parse_reviewer_workbook(pkg[name + ".xlsx"]).items}
+        for name in ("reviewer-1", "reviewer-2", "llm-annotator")
+    ]
+    key = parse_coordinator_key(pkg["coordinator-key.json"])
+    agreement = compute_agreement(r1, r2)
+    assert agreement["main"]["both_labeled"] == 180
+    assert agreement["calibration"]["both_labeled"] == 20
+    adj = {c: {"label": r1[c].label, "reason": "Synthetic"} for c in r1 if r1[c].label != r2[c].label}
+    final = resolve_final_labels(r1, r2, adj)
+    validate_review(r1, r2, final, llm=llm, key=key)
+    assert compare_with_llm(final, llm)["n_compared"] == 200
+    report = evaluate_detection_model(final, key)
+    assert report["total_resolved"] == 200
+    codes = [c for c in r1 if r1[c].label != LABEL_UNCERTAIN]
+    y = [int(r1[c].label == LABEL_BOT) for c in codes]
+    scores = [key.entries[c].score for c in codes]
+    decisions = [int(key.entries[c].queue == "priority") for c in codes]
+    metrics = report["definitive"]
+    assert metrics["precision_priority"] == pytest.approx(precision_score(y, decisions))
+    assert metrics["recall_priority"] == pytest.approx(recall_score(y, decisions))
+    assert metrics["roc_auc"] == pytest.approx(roc_auc_score(y, scores))
+    assert metrics["pr_auc"] == pytest.approx(average_precision_score(y, scores))
+    assert all(report["bootstrap_95_ci"].values())
+    with pytest.raises(ValueError, match="кодов"):
+        validate_review(r1, {}, final)
+    with pytest.raises(ValueError, match="языковой"):
+        validate_review(r1, r2, final, llm={})

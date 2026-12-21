@@ -38,6 +38,7 @@ from engine.labeling import (
     parse_reviewer_workbook,
     render_evaluation_markdown,
     resolve_final_labels,
+    validate_review,
 )
 
 from .models import CoordinatorSession, LabelingBatch, LabelingItem
@@ -444,14 +445,19 @@ def _session_analysis(session: CoordinatorSession):
     r2_map = _deserialize_items(session.r2_payload)
     agreement = compute_agreement(r1_map, r2_map)
     final_labels = resolve_final_labels(r1_map, r2_map, session.adjudications)
-    llm_report = None
-    if session.llm_payload:
-        llm_map = _deserialize_items(session.llm_payload)
-        llm_report = compare_with_llm(final_labels, llm_map)
-    model_report = None
-    if session.key_payload and session.key_revealed:
-        key = parse_coordinator_key(session.key_payload)
-        model_report = evaluate_detection_model(final_labels, key, r1_items=r1_map)
+    llm_report = model_report = None
+    llm = _deserialize_items(session.llm_payload) if session.llm_payload else None
+    session.review_error = ""
+    try:
+        validate_review(r1_map, r2_map, final_labels, llm=llm)
+        if llm is not None:
+            llm_report = compare_with_llm(final_labels, llm)
+        if session.key_payload and session.key_revealed:
+            key = parse_coordinator_key(session.key_payload)
+            validate_review(r1_map, r2_map, final_labels, key=key)
+            model_report = evaluate_detection_model(final_labels, key, r1_items=r1_map)
+    except ValueError as exc:
+        session.review_error = str(exc)
     return r1_map, r2_map, agreement, final_labels, llm_report, model_report
 
 
@@ -515,6 +521,12 @@ def coordinator_adjudicate(request, pk: int):
         messages.error(request, "Выберите корректную итоговую метку")
         return redirect("labeling_coordinator", pk=session.pk)
 
+    r1 = _deserialize_items(session.r1_payload)
+    r2 = _deserialize_items(session.r2_payload)
+    if (session.key_revealed or code not in r1 or code not in r2
+            or (label and (not reason or r1[code].label == r2[code].label))):
+        messages.error(request, "Проверьте код, основание и статус раскрытия ключа")
+        return redirect("labeling_coordinator", pk=session.pk)
     adj = dict(session.adjudications or {})
     if label:
         adj[code] = {"label": label, "reason": reason}
@@ -536,6 +548,8 @@ def coordinator_attach_or_reveal(request, pk: int):
         llm = request.FILES.get("llm_file")
         key = request.FILES.get("key_file")
         try:
+            if session.key_revealed:
+                raise ValueError("Ключ уже раскрыт")
             if llm:
                 wb_llm = parse_reviewer_workbook(_read_upload(llm))
                 session.llm_filename = Path(llm.name).name[:200]
@@ -553,6 +567,14 @@ def coordinator_attach_or_reveal(request, pk: int):
         if not session.key_payload:
             messages.error(request, "Сначала загрузите coordinator-key.json")
         else:
+            r1, r2, _, final, _, _ = _session_analysis(session)
+            try:
+                if session.review_error:
+                    raise ValueError(session.review_error)
+                validate_review(r1, r2, final, key=parse_coordinator_key(session.key_payload))
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return redirect("labeling_coordinator", pk=session.pk)
             session.key_revealed = True
             session.save(update_fields=["key_revealed", "updated_at"])
             messages.success(request, "Ключ раскрыт, метрики модели рассчитаны")
@@ -566,11 +588,7 @@ def coordinator_attach_or_reveal(request, pk: int):
 @login_required
 def coordinator_export(request, pk: int, fmt: str):
     session = get_object_or_404(CoordinatorSession, pk=pk, owner=request.user)
-    r1_map, r2_map, agreement, final_labels, llm_report, _ = _session_analysis(session)
-    model_report = None
-    if session.key_payload and session.key_revealed:
-        key = parse_coordinator_key(session.key_payload)
-        model_report = evaluate_detection_model(final_labels, key, r1_items=r1_map)
+    r1_map, r2_map, agreement, final_labels, llm_report, model_report = _session_analysis(session)
 
     if fmt == "md":
         md = render_evaluation_markdown(

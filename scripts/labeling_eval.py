@@ -23,6 +23,7 @@ from engine.labeling import (
     parse_reviewer_workbook,
     render_evaluation_markdown,
     resolve_final_labels,
+    validate_review,
 )
 
 
@@ -60,14 +61,28 @@ def main(argv=None):
     agreement = compute_agreement(r1_map, r2_map)
     final_labels = resolve_final_labels(r1_map, r2_map, adjudications)
 
+    if args.key or args.llm:
+        try:
+            validate_review(r1_map, r2_map, final_labels)
+        except ValueError as exc:
+            parser.error(str(exc))
     llm_report = None
     if args.llm:
         wb_llm = parse_reviewer_workbook(args.llm)
-        llm_report = compare_with_llm(final_labels, {i.code: i for i in wb_llm.items})
+        llm = {i.code: i for i in wb_llm.items}
+        try:
+            validate_review(r1_map, r2_map, final_labels, llm=llm)
+        except ValueError as exc:
+            parser.error(str(exc))
+        llm_report = compare_with_llm(final_labels, llm)
 
     model_report = None
     if args.key:
-        key = parse_coordinator_key(args.key.read_bytes())
+        try:
+            key = parse_coordinator_key(args.key.read_bytes())
+            validate_review(r1_map, r2_map, final_labels, key=key)
+        except (ValueError, TypeError) as exc:
+            parser.error(str(exc))
         model_report = evaluate_detection_model(
             final_labels,
             key,
@@ -77,6 +92,7 @@ def main(argv=None):
         )
 
     payload = {
+        "final_labels": final_labels,
         "agreement": {k: v for k, v in agreement.items() if k != "disagreements"},
         "disagreements": [
             {k: v for k, v in d.items() if k not in ("profile_fields", "materials")}

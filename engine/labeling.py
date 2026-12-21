@@ -491,7 +491,10 @@ def _norm_queue(raw_queue: Any, score: float | None, threshold: float | None) ->
 def _opt_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
-    return float(value)
+    number = float(value)
+    if not np.isfinite(number):
+        raise ValueError("Неконечное значение в ключе")
+    return number
 
 
 def _opt_int(value: Any) -> int | None:
@@ -571,6 +574,8 @@ def parse_coordinator_key(raw: bytes | str | dict | list) -> CoordinatorKey:
         if not raw_code:
             continue
         code = normalize_code(raw_code)
+        if code in entries:
+            raise ValueError(f"Повторяющийся код в ключе {code}")
         score = _opt_float(
             rec.get("score") if "score" in rec else rec.get("model_score", rec.get("probability"))
         )
@@ -627,7 +632,7 @@ def cohen_kappa(labels_a: list[str], labels_b: list[str], classes: tuple[str, ..
     counts_b = Counter(b for _, b in pairs)
     pe = sum((counts_a[c] / n) * (counts_b[c] / n) for c in classes)
     if 1.0 - pe <= 1e-15:
-        return 1.0 if po >= 1.0 - 1e-15 else 0.0
+        return None  # Expected agreement is 1, so kappa is undefined.
     return float((po - pe) / (1.0 - pe))
 
 
@@ -763,6 +768,27 @@ def resolve_final_labels(
     return resolved
 
 
+def validate_review(r1, r2, final, *, llm=None, key=None):
+    """Require complete independent inputs before exposing comparison results."""
+    if not r1 or set(r1) != set(r2) or set(final) != set(r1):
+        raise ValueError("Наборы кодов двух разметчиков должны совпадать")
+    for code, item in r1.items():
+        other = r2[code]
+        if not item.label or not other.label:
+            raise ValueError(f"{code} — отсутствует исходная метка")
+        if item.profile_fields != other.profile_fields:
+            raise ValueError(f"{code} — профильные поля двух книг различаются")
+        row = final[code]
+        if not row["label"] or not row["reason"].strip():
+            raise ValueError(f"{code} — завершите сверку и укажите основание")
+        if item.label == other.label and row["source"] != "agreed":
+            raise ValueError(f"{code} — нельзя переопределить совпавшие метки")
+    if llm is not None and (set(llm) != set(r1) or any(not i.label for i in llm.values())):
+        raise ValueError("Проверьте коды и полноту разметки языковой модели")
+    if key is not None and set(key.entries) != set(r1):
+        raise ValueError("Коды ключа и разметки не совпадают")
+
+
 def compare_with_llm(
     final_labels: dict[str, dict[str, str] | str],
     llm_items: list[WorkbookItem] | dict[str, WorkbookItem],
@@ -820,15 +846,15 @@ def compare_with_llm(
         "agreement_bot_vs_rest": agree_bot,
         "kappa_bot_vs_rest": kappa_bot,
         "bot_vs_rest_metrics": {
-            "precision": float(precision_score(y_true_all, y_pred_all, zero_division=0)) if n else None,
-            "recall": float(recall_score(y_true_all, y_pred_all, zero_division=0)) if n else None,
-            "f1": float(f1_score(y_true_all, y_pred_all, zero_division=0)) if n else None,
+            "precision": float(precision_score(y_true_all, y_pred_all, zero_division=0)) if any(y_pred_all) else None,
+            "recall": float(recall_score(y_true_all, y_pred_all, zero_division=0)) if any(y_true_all) else None,
+            "f1": float(f1_score(y_true_all, y_pred_all, zero_division=0)) if (any(y_true_all) or any(y_pred_all)) else None,
         },
         "definitive_bot_metrics": {
             "n": len(def_pairs),
-            "precision": float(precision_score(y_true_def, y_pred_def, zero_division=0)) if def_pairs else None,
-            "recall": float(recall_score(y_true_def, y_pred_def, zero_division=0)) if def_pairs else None,
-            "f1": float(f1_score(y_true_def, y_pred_def, zero_division=0)) if def_pairs else None,
+            "precision": float(precision_score(y_true_def, y_pred_def, zero_division=0)) if any(y_pred_def) else None,
+            "recall": float(recall_score(y_true_def, y_pred_def, zero_division=0)) if any(y_true_def) else None,
+            "f1": float(f1_score(y_true_def, y_pred_def, zero_division=0)) if (any(y_true_def) or any(y_pred_def)) else None,
         },
         "confusion_3x3": matrix,
         "mismatch_count": len(mismatches),
@@ -891,7 +917,9 @@ def evaluate_detection_model(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Unblind coordinator-key.json and evaluate detection model per SPEC §5.3."""
-    codes = sorted(set(final_labels) & set(key.entries), key=lambda c: (code_index(c) or 999999, c))
+    if set(final_labels) != set(key.entries):
+        raise ValueError("Коды ключа и разметки не совпадают")
+    codes = sorted(set(final_labels), key=lambda c: (code_index(c) or 999999, c))
 
     breakdown = {
         q: {lbl: 0 for lbl in (*CANONICAL_LABELS, "Не размечено")}
@@ -909,7 +937,7 @@ def evaluate_detection_model(
         bucket = h_lbl or "Не размечено"
         breakdown[k_entry.queue][bucket] += 1
         if not h_lbl:
-            continue
+            raise ValueError(f"{code} — нет итоговой метки")
         label_counts[h_lbl] += 1
         row_info = {
             "code": code,
@@ -954,6 +982,12 @@ def evaluate_detection_model(
         prec = float(precision_score(y, pred, sample_weight=weights, zero_division=0))
         rec = float(recall_score(y, pred, sample_weight=weights, zero_division=0))
         f1 = float(f1_score(y, pred, sample_weight=weights, zero_division=0))
+        if not (tp + fp):
+            prec = None
+        if not (tp + fn):
+            rec = None
+        if not (tp + fp + fn):
+            f1 = None
         if weights is None:
             neg = fp + tn
             fpr = float(fp / neg) if neg else None
@@ -982,6 +1016,12 @@ def evaluate_detection_model(
         }
 
     primary = _binary_metrics(definitive_rows)
+
+    threshold_metrics = None
+    if definitive_rows and all(r["score"] is not None and r["threshold"] is not None for r in definitive_rows):
+        threshold_metrics = _binary_metrics([
+            {**r, "y_pred": int(r["score"] >= r["threshold"])} for r in definitive_rows
+        ])
 
     # Bootstrap 95% CI on definitive sample
     ci: dict[str, list[float] | None] = {
@@ -1068,6 +1108,8 @@ def evaluate_detection_model(
         "label_counts": dict(label_counts),
         "queue_breakdown": breakdown,
         "definitive": primary,
+        "bot_share_definitive": label_counts[LABEL_BOT] / len(definitive_rows) if definitive_rows else None,
+        "score_threshold": threshold_metrics,
         "bootstrap_95_ci": ci,
         "conservative_with_uncertain_as_human": conservative,
         "population_weighted": weighted,
@@ -1141,6 +1183,10 @@ def render_evaluation_markdown(
         )
         lines.extend([
             "",
+            f"Доля ботов среди определённых меток — {_fmt_pct(model_eval.get('bot_share_definitive'))}.",
+            "PR-AUC рассчитана как Average Precision. Интервалы относятся к выборке без весов. "
+            "При редком классе оценки нестабильны. Перенос на всю платформу не проверен.",
+            "",
             "| Метрика (без «Неопределённо», n={n}) | Значение | 95 % ДИ (бутстреп) |".format(n=d["n"]),
             "|---|---:|---:|",
             f"| Precision (приоритетная очередь) | {_fmt_num(d['precision_priority'])} | {_fmt_ci(ci['precision_priority'])} |",
@@ -1148,6 +1194,12 @@ def render_evaluation_markdown(
             f"| ROC-AUC | {_fmt_num(d['roc_auc'])} | {_fmt_ci(ci['roc_auc'])} |",
             f"| PR-AUC | {_fmt_num(d['pr_auc'])} | {_fmt_ci(ci['pr_auc'])} |",
         ])
+        threshold = model_eval.get("score_threshold")
+        if threshold:
+            lines.append(
+                f"\nПо порогу score без группового правила — precision {_fmt_num(threshold['precision_priority'])}, "
+                f"recall {_fmt_num(threshold['recall_priority'])}."
+            )
         if model_eval["population_weighted"]:
             w = model_eval["population_weighted"]
             lines.extend([
