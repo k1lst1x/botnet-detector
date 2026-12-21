@@ -71,7 +71,7 @@ def _bundle(tmp_path):
         "required_observed_features": ["followers_log1p", "bio_present", "username_length", "name_length"],
         "minimum_observed_ratio": 0.75, "minimum_posts": 0, "decision_policy": "review_queue",
     }, path)
-    return ModelService(path)
+    return ModelService(path, verify_checksum=False)
 
 
 def test_profile_v2_artifact_scores_threads_profile_without_posts(tmp_path):
@@ -95,4 +95,4 @@ def test_unknown_feature_version_is_rejected(tmp_path):
     bundle = joblib.load(model.path)
     bundle["feature_version"] = "profile-v9"
     joblib.dump(bundle, model.path)
-    assert ModelService(model.path).status()["status"] == "model_incompatible"
+    assert ModelService(model.path, verify_checksum=False).status()["status"] == "model_incompatible"

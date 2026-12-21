@@ -467,13 +467,28 @@ def test_N2_jobs_survive_api_restart(tmp_path):
 
 
 @needs_profile
-@pytest.mark.xfail(strict=True, reason="SPEC N-6 🟡: контрольная сумма модели в коде не проверяется")
 def test_N6_model_with_unknown_checksum_is_refused(tmp_path):
     copy = tmp_path / "copy.joblib"
     shutil.copy(PROFILE_MODEL, copy)
     with copy.open("ab") as f:
-        f.write(b"\0")  # другая контрольная сумма, файл по-прежнему загружается
+        f.write(b"\0")  # другая контрольная сумма
     row = Api(tmp_path, model=copy).analyze(dataset([account("a")], [post("a", 0, "x")]))["results"][0]
+    assert row["score"] is None
+    assert row["decision"] == "model_incompatible"
+
+
+def test_N6_untrusted_checksum_never_loads_pickle(tmp_path, monkeypatch):
+    import joblib
+
+    untrusted = tmp_path / "untrusted.joblib"
+    untrusted.write_bytes(b"not-a-trusted-model")
+
+    def fail_load(*_args, **_kwargs):
+        raise AssertionError("joblib.load must not be called for untrusted checksums")
+
+    monkeypatch.setattr(joblib, "load", fail_load)
+    row = Api(tmp_path, model=untrusted).analyze(dataset([account("a")], [post("a", 0, "x")]))["results"][0]
+    assert row["decision"] == "model_incompatible"
     assert row["score"] is None
 
 

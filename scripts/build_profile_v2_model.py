@@ -75,7 +75,7 @@ def main():
     }
     out.mkdir(parents=True)
     joblib.dump(bundle, out / "model.joblib")
-    if ModelService(out / "model.joblib").status()["status"] != "ready":
+    if ModelService(out / "model.joblib", verify_checksum=False).status()["status"] != "ready":
         raise ValueError("ModelService rejected the artifact")
     save_json(out / "report.json", {
         "source": str(SOURCE / "portable.joblib"),

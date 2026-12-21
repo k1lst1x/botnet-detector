@@ -1,0 +1,164 @@
+{% extends "core/base.html" %}
+{% load labeling %}
+{% block title %}{{ batch.title }} · Слепая разметка{% endblock %}
+{% block content %}
+<section class="head">
+  <div>
+    <p class="eyebrow">слепой режим · оценки модели скрыты</p>
+    <h1>{{ batch.title }}</h1>
+  </div>
+  <div class="inline">
+    <a href="{% url 'labeling_export_batch' batch.pk %}" class="btn">Скачать {{ export_name }}</a>
+    <a href="{% url 'labeling_index' %}" class="btn ghost">Все книги</a>
+  </div>
+</section>
+
+<section class="card">
+  <div class="stats" style="margin-bottom: 12px;">
+    <div class="stat"><span class="k">Размечено всего</span><span class="v" style="white-space: nowrap;">{{ stats.done }} / {{ stats.total }}</span><span class="small muted">{{ stats.pct }}&nbsp;%</span></div>
+    <div class="stat"><span class="k">Калибровка R001–R020</span><span class="v">{{ stats.cal_done }} / {{ stats.cal_total }}</span></div>
+    <div class="stat"><span class="k">Основная R021+</span><span class="v">{{ stats.main_done }} / {{ stats.main_total }}</span></div>
+    <div class="stat"><span class="k">Бот / Человек / Неопр.</span><span class="v">{{ stats.bot }} / {{ stats.human }} / {{ stats.uncertain }}</span></div>
+  </div>
+  <div class="lbl-progress"><i style="width: {{ stats.pct }}%"></i></div>
+  <details style="margin-top: 12px;">
+    <summary class="small muted">Инструкция по критериям разметки (из книги)</summary>
+    <ul style="margin: 8px 0 0; padding-left: 20px;">
+      {% for line in batch.instructions %}
+      <li class="small" style="margin-bottom: 4px;">{{ line }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+</section>
+
+<div class="lbl-layout">
+  <aside class="lbl-sidebar">
+    <form method="get" action="{% url 'labeling_batch' batch.pk %}" class="stack" style="gap: 8px;">
+      <input type="hidden" name="stage" value="{{ stage }}">
+      <input type="search" name="q" value="{{ query }}" placeholder="Поиск R001, текст, ник..." style="width: 100%;">
+    </form>
+    <div class="lbl-tabs" style="margin-top: 10px;">
+      <a class="lbl-tab {% if stage == 'all' %}on{% endif %}" href="?stage=all{% if query %}&q={{ query|urlencode }}{% endif %}">Все</a>
+      <a class="lbl-tab {% if stage == 'calibration' %}on{% endif %}" href="?stage=calibration{% if query %}&q={{ query|urlencode }}{% endif %}">R001–R020</a>
+      <a class="lbl-tab {% if stage == 'main' %}on{% endif %}" href="?stage=main{% if query %}&q={{ query|urlencode }}{% endif %}">R021+</a>
+      <a class="lbl-tab {% if stage == 'todo' %}on{% endif %}" href="?stage=todo{% if query %}&q={{ query|urlencode }}{% endif %}">Осталось</a>
+      <a class="lbl-tab {% if stage == 'done' %}on{% endif %}" href="?stage=done{% if query %}&q={{ query|urlencode }}{% endif %}">Готово</a>
+    </div>
+    <ul class="lbl-list">
+      {% for item in items %}
+      <li>
+        <a class="lbl-item {% if active and active.pk == item.pk %}active{% endif %}"
+           href="?stage={{ stage }}{% if query %}&q={{ query|urlencode }}{% endif %}&code={{ item.code }}">
+          <span class="mono">{{ item.code }}{% if item.is_calibration %} · к{% endif %}</span>
+          {% if item.label %}
+          <span class="tag {{ item.label|label_tone }}">{{ item.label }}</span>
+          {% else %}
+          <span class="tag">пусто</span>
+          {% endif %}
+        </a>
+      </li>
+      {% empty %}
+      <li class="small muted">По фильтру профилей нет.</li>
+      {% endfor %}
+    </ul>
+  </aside>
+
+  <div>
+    {% if active %}
+    <section class="card">
+      <div class="acc-head">
+        <div>
+          <p class="eyebrow">{% if active.is_calibration %}этап 1 · калибровка (R001–R020){% else %}этап 2 · основная разметка{% endif %}</p>
+          <h2 style="font-size: 24px; margin: 0;">Профиль {{ active.code }}</h2>
+        </div>
+        <div class="inline">
+          {% if active.label %}<span class="tag {{ active.label|label_tone }}">{{ active.label }}</span>{% else %}<span class="tag">не размечен</span>{% endif %}
+          {% if prev_code %}<a class="btn ghost small" href="?stage={{ stage }}{% if query %}&q={{ query|urlencode }}{% endif %}&code={{ prev_code }}">← {{ prev_code }}</a>{% endif %}
+          {% if next_code %}<a class="btn ghost small" href="?stage={{ stage }}{% if query %}&q={{ query|urlencode }}{% endif %}&code={{ next_code }}">{{ next_code }} →</a>{% endif %}
+        </div>
+      </div>
+
+      {% if active.profile_fields %}
+      <h3>Данные профиля</h3>
+      <div class="facts">
+        {% for f in active.profile_fields %}
+        <div>
+          <span>{{ f.key }}</span>
+          {% if f.url %}
+          <a href="{{ f.url }}" target="_blank" rel="noopener noreferrer">{{ f.value }} ↗</a>
+          {% else %}
+          {{ f.value }}
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <h3>Материалы из выгрузки ({{ active.materials|length }})</h3>
+      {% if active.materials %}
+      <ul class="posts">
+        {% for m in active.materials %}
+        <li>
+          <div class="lbl-post-meta">
+            <span class="small muted mono">{% if m.created_at %}{{ m.created_at }}{% else %}без даты{% endif %}{% if m.post_type %} · {{ m.post_type }}{% endif %}</span>
+            {% if m.url %}
+            <a class="btn ghost small" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">{{ m.link_label|default:"Открыть" }} ↗</a>
+            {% endif %}
+          </div>
+          {% if m.text %}<p>{{ m.text }}</p>{% endif %}
+          {% if m.extra %}
+          <p class="small muted">
+            {% for k, v in m.extra.items %}{{ k }}: {{ v }}{% if not forloop.last %} · {% endif %}{% endfor %}
+          </p>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="small muted">В листе «Материалы» нет сообщений для {{ active.code }}.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Решение разметчика по {{ active.code }}</h2>
+      <form method="post" action="{% url 'labeling_save_item' batch.pk active.pk %}" class="stack">
+        {% csrf_token %}
+        <input type="hidden" name="stage" value="{{ stage }}">
+        <input type="hidden" name="q" value="{{ query }}">
+        <div class="lbl-pills">
+          {% for choice in choices %}
+          <label class="lbl-pill {{ choice|label_tone }}">
+            <input type="radio" name="label" value="{{ choice }}" {% if active.label == choice %}checked{% endif %}>
+            {{ choice }}
+          </label>
+          {% endfor %}
+          <label class="lbl-pill">
+            <input type="radio" name="label" value="" {% if not active.label %}checked{% endif %}>
+            Снять метку
+          </label>
+        </div>
+        <label style="width: 100%;">Основание (1–2 фразы о наблюдаемом признаке; если открывали живой профиль, отметьте это)
+          <textarea name="reason" rows="3" maxlength="4000" style="width: 100%;" placeholder="Например: однотипные рекламные ответы с одинаковой ссылкой без связи с темой ветки">{{ active.reason }}</textarea>
+        </label>
+        <div class="inline">
+          <button class="btn ghost" type="submit" name="next" value="0">Сохранить</button>
+          <button class="btn" type="submit" name="next" value="1">Сохранить и дальше →</button>
+        </div>
+      </form>
+    </section>
+    {% else %}
+    <section class="card">Профиль не выбран или отсутствует в текущем фильтре.</section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    const btn = document.querySelector("button[name='next'][value='1']");
+    if (btn) btn.click();
+  }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,240 @@
+{% extends "core/base.html" %}
+{% load labeling %}
+{% block title %}{{ session.title }} · Координатор{% endblock %}
+{% block content %}
+<section class="head">
+  <div>
+    <p class="eyebrow">координатор · §6 задание на разметку · §5.3 spec</p>
+    <h1>{{ session.title }}</h1>
+    <p class="small muted mono">{{ session.r1_filename }} · {{ session.r2_filename }}{% if session.llm_filename %} · {{ session.llm_filename }}{% endif %}{% if session.key_filename %} · {{ session.key_filename }}{% endif %}</p>
+  </div>
+  <div class="inline">
+    <a href="{% url 'labeling_coordinator_export' session.pk 'md' %}" class="btn ghost small">Отчёт .md</a>
+    <a href="{% url 'labeling_coordinator_export' session.pk 'json' %}" class="btn ghost small">JSON</a>
+    <a href="{% url 'labeling_coordinator_export' session.pk 'xlsx' %}" class="btn small">Итоговая книга .xlsx</a>
+    <a href="{% url 'labeling_index' %}" class="btn ghost small">Назад</a>
+  </div>
+</section>
+
+<div class="stats">
+  <div class="stat"><span class="k">Всего профилей</span><span class="v">{{ summary.total }}</span></div>
+  <div class="stat"><span class="k">Совпали сразу</span><span class="v">{{ summary.agreed }}</span></div>
+  <div class="stat"><span class="k">Разобрано координатором</span><span class="v">{{ summary.adjudicated }}</span></div>
+  <div class="stat"><span class="k">Осталось разобрать</span><span class="v">{{ summary.pending }}</span></div>
+</div>
+
+<section class="card">
+  <h2>1. Согласованность разметчиков (доля совпадений и коэффициент Коэна κ)</h2>
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>Срез</th>
+        <th>Обе метки</th>
+        <th>Совпадения (3 класса)</th>
+        <th>κ (3 класса)</th>
+        <th>Совпадения (Бот vs ост.)</th>
+        <th>κ (Бот vs ост.)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for label, s in slices %}
+      <tr>
+        <td><b>{{ label }}</b></td>
+        <td class="mono">{{ s.both_labeled }} / {{ s.total_codes }}</td>
+        <td class="mono">{{ s.agreement_3class|pct }}</td>
+        <td class="mono">{{ s.kappa_3class|num3 }}</td>
+        <td class="mono">{{ s.agreement_bot_vs_rest|pct }}</td>
+        <td class="mono">{{ s.kappa_bot_vs_rest|num3 }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <details style="margin-top: 14px;">
+    <summary class="small muted">Матрица совпадений 3×3 (Разметчик 1 × Разметчик 2)</summary>
+    <table class="tbl compact" style="margin-top: 8px;">
+      <thead>
+        <tr>
+          <th>Р1 \ Р2</th>
+          {% for c in choices %}<th>{{ c }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in choices %}
+        {% with row_map=agreement.all.confusion_3x3|get_item:r %}
+        <tr>
+          <td><b>{{ r }}</b></td>
+          {% for c in choices %}<td class="mono">{{ row_map|get_item:c|default:0 }}</td>{% endfor %}
+        </tr>
+        {% endwith %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>
+
+<section class="card">
+  <h2>2. Разбор расхождений ({{ disagreements|length }})</h2>
+  <p class="small muted">Для калибровки (R001–R020) исходные метки разметчиков в книгах не меняются; итоговая метка и её причина фиксируются здесь.</p>
+  {% for d in disagreements %}
+  <div class="card" id="diff-{{ d.code }}" style="margin-bottom: 14px; background: var(--bg);">
+    <div class="acc-head">
+      <div>
+        <strong>{{ d.code }}</strong>
+        {% if d.is_calibration %}<span class="tag running">калибровка</span>{% endif %}
+      </div>
+      <div>
+        {% if d.final_label %}
+        <span class="tag {{ d.final_label|label_tone }}">Итог: {{ d.final_label }}</span>
+        {% else %}
+        <span class="tag">Ожидает решения</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if d.profile_fields %}
+    <p class="small muted" style="margin: 8px 0;">
+      {% for f in d.profile_fields %}{{ f.key }}: <b>{{ f.value }}</b>{% if not forloop.last %} · {% endif %}{% endfor %}
+    </p>
+    {% endif %}
+
+    <div class="lbl-split">
+      <div class="lbl-box">
+        <div class="small muted">Разметчик 1</div>
+        <div style="margin: 4px 0;"><span class="tag {{ d.r1_label|label_tone }}">{{ d.r1_label|default:"пусто" }}</span></div>
+        <div class="small">{{ d.r1_reason|default:"без основания" }}</div>
+      </div>
+      <div class="lbl-box">
+        <div class="small muted">Разметчик 2</div>
+        <div style="margin: 4px 0;"><span class="tag {{ d.r2_label|label_tone }}">{{ d.r2_label|default:"пусто" }}</span></div>
+        <div class="small">{{ d.r2_reason|default:"без основания" }}</div>
+      </div>
+    </div>
+
+    {% if d.materials %}
+    <details style="margin-bottom: 10px;">
+      <summary class="small muted">Материалы профиля ({{ d.materials|length }})</summary>
+      <ul class="posts">
+        {% for m in d.materials %}
+        <li>
+          <span class="small muted mono">{{ m.created_at }}</span>
+          {% if m.url %}<a class="small" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">Открыть ↗</a>{% endif %}
+          <p class="small">{{ m.text }}</p>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+
+    <form method="post" action="{% url 'labeling_coordinator_adjudicate' session.pk %}" class="inline">
+      {% csrf_token %}
+      <input type="hidden" name="code" value="{{ d.code }}">
+      <select name="label">
+        <option value="">— не решено —</option>
+        {% for choice in choices %}
+        <option value="{{ choice }}" {% if d.final_label == choice %}selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="reason" value="{{ d.final_reason }}" placeholder="Причина итоговой метки" style="flex: 1; min-width: 240px;">
+      <button class="btn ghost small">Сохранить итог</button>
+    </form>
+  </div>
+  {% empty %}
+  <p class="muted">Расхождений между разметчиками нет.</p>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>3. Сравнение с языковой моделью (<code>llm-annotator.xlsx</code>)</h2>
+  {% if llm_report %}
+  <div class="stats">
+    <div class="stat"><span class="k">Сравнено</span><span class="v">{{ llm_report.n_compared }}</span></div>
+    <div class="stat"><span class="k">Совпадение (3 класса)</span><span class="v">{{ llm_report.agreement_3class|pct }}</span></div>
+    <div class="stat"><span class="k">κ (3 класса)</span><span class="v">{{ llm_report.kappa_3class|num3 }}</span></div>
+    <div class="stat"><span class="k">κ (Бот vs ост.)</span><span class="v">{{ llm_report.kappa_bot_vs_rest|num3 }}</span></div>
+  </div>
+  <p class="small muted">По определённым человеческим меткам (n={{ llm_report.definitive_bot_metrics.n }}): precision = <b class="mono">{{ llm_report.definitive_bot_metrics.precision|num3 }}</b>, recall = <b class="mono">{{ llm_report.definitive_bot_metrics.recall|num3 }}</b>, F1 = <b class="mono">{{ llm_report.definitive_bot_metrics.f1|num3 }}</b>.</p>
+  {% else %}
+  <p class="small muted">Файл <code>llm-annotator.xlsx</code> пока не прикреплён.</p>
+  <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}" enctype="multipart/form-data" class="inline">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="attach">
+    <label>LLM .xlsx <input type="file" name="llm_file" accept=".xlsx" required></label>
+    <button class="btn ghost small">Прикрепить LLM-разметку</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>4. Ключ и оценка модели обнаружения (<code>coordinator-key.json</code>)</h2>
+  {% if not session.key_payload %}
+  <p class="small muted">Прикрепите <code>llm-annotator.xlsx</code> и/или <code>coordinator-key.json</code>, когда разметка и сверка завершены:</p>
+  <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}" enctype="multipart/form-data" class="inline">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="attach">
+    <label>LLM .xlsx <input type="file" name="llm_file" accept=".xlsx"></label>
+    <label>Ключ .json <input type="file" name="key_file" accept=".json"></label>
+    <button class="btn ghost small">Прикрепить файлы</button>
+  </form>
+  {% elif not session.key_revealed %}
+  <p class="muted">Файл ключа загружен (<code>{{ session.key_filename }}</code>), но скрыт, чтобы не влиять на разбор расхождений. Нажмите кнопку ниже после завершения сверки.</p>
+  <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="reveal">
+    <button class="btn">Раскрыть ключ и посчитать метрики модели</button>
+  </form>
+  {% else %}
+  <div class="inline" style="justify-content: space-between; margin-bottom: 12px;">
+    <span class="small muted">Модель: <b>{{ model_report.model_version|default:"—" }}</b> · Размечено: {{ model_report.total_resolved }}/{{ model_report.total_in_key }} (Неопределённо: {{ model_report.uncertain_count }})</span>
+    <form method="post" action="{% url 'labeling_coordinator_key' session.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="hide">
+      <button class="btn ghost small">Скрыть ключ</button>
+    </form>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><span class="k">Precision (очередь)</span><span class="v">{{ model_report.definitive.precision_priority|num3 }}</span><span class="small muted mono">{{ model_report.bootstrap_95_ci.precision_priority|ci_range }}</span></div>
+    <div class="stat"><span class="k">Recall (очередь)</span><span class="v">{{ model_report.definitive.recall_priority|num3 }}</span><span class="small muted mono">{{ model_report.bootstrap_95_ci.recall_priority|ci_range }}</span></div>
+    <div class="stat"><span class="k">ROC-AUC</span><span class="v">{{ model_report.definitive.roc_auc|num3 }}</span><span class="small muted mono">{{ model_report.bootstrap_95_ci.roc_auc|ci_range }}</span></div>
+    <div class="stat"><span class="k">PR-AUC</span><span class="v">{{ model_report.definitive.pr_auc|num3 }}</span><span class="small muted mono">{{ model_report.bootstrap_95_ci.pr_auc|ci_range }}</span></div>
+  </div>
+
+  <p>
+    Ориентир качества очереди (precision ≥ 0,70 по SPEC §5.3):
+    {% if model_report.target_precision_met %}<span class="tag human">выполнен</span>
+    {% elif model_report.target_precision_met is False %}<span class="tag bot">ниже ориентира</span>
+    {% else %}<span class="tag">нет данных</span>{% endif %}
+    {% if model_report.population_weighted %}
+    · <span class="small muted">С поправкой на стратификацию ({{ model_report.population_weighted.population_priority }}/{{ model_report.population_weighted.population_standard }}): recall = <b class="mono">{{ model_report.population_weighted.recall_priority|num3 }}</b>, PR-AUC = <b class="mono">{{ model_report.population_weighted.pr_auc|num3 }}</b></span>
+    {% endif %}
+  </p>
+
+  <details style="margin-top: 12px;">
+    <summary class="small muted">Разбор ошибок: ложные срабатывания в приоритете (FP: {{ model_report.false_positives|length }}) и пропуски (FN: {{ model_report.false_negatives|length }})</summary>
+    {% if model_report.false_positives %}
+    <h3>Ложные срабатывания (очередь priority, человек по разметке)</h3>
+    <table class="tbl compact">
+      <thead><tr><th>Код</th><th>Ник</th><th>Оценка</th><th>Основание разметчика</th></tr></thead>
+      <tbody>
+        {% for item in model_report.false_positives %}
+        <tr><td class="mono">{{ item.code }}</td><td class="mono">{{ item.username|default:"—" }}</td><td class="mono">{{ item.score|num3 }}</td><td class="small">{{ item.human_reason|default:"—" }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if model_report.false_negatives %}
+    <h3>Пропущенные боты (очередь standard, бот по разметке)</h3>
+    <table class="tbl compact">
+      <thead><tr><th>Код</th><th>Ник</th><th>Оценка</th><th>Основание разметчика</th></tr></thead>
+      <tbody>
+        {% for item in model_report.false_negatives %}
+        <tr><td class="mono">{{ item.code }}</td><td class="mono">{{ item.username|default:"—" }}</td><td class="mono">{{ item.score|num3 }}</td><td class="small">{{ item.human_reason|default:"—" }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </details>
+  {% endif %}
+</section>
+{% endblock %}
