@@ -42,7 +42,7 @@ jobs:
           docker compose exec -T web sh -ec 'test ! -e /app/reviewer-ci.xlsx && test ! -e /app/coordinator-key.json && test ! -e /app/.env'
       - name: Exercise the stack without private models
         run: |
-          docker compose exec -T web python manage.py shell < scripts/provision_dev_users.py
+          docker compose exec -T --user "$(id -u):$(id -g)" web python manage.py shell < scripts/provision_dev_users.py
           python scripts/smoke_mvp.py
       - if: always()
         run: docker compose down -v
