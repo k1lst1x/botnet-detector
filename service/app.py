@@ -6,6 +6,7 @@ from typing import Literal
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine.model import ModelService
@@ -151,6 +152,6 @@ def create_app(config=None, dispatcher=None):
             raise HTTPException(404, "analysis_not_found")
         if job["status"] != "completed":
             raise HTTPException(409, "analysis_not_ready")
-        return job["result"]
+        return JSONResponse(content=job["result"])
 
     return app

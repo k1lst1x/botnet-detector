@@ -78,7 +78,7 @@ def main():
     web = f"http://127.0.0.1:{env.get('DJANGO_PORT', '8000')}"
     api = f"http://127.0.0.1:{env.get('ENGINE_PORT', '8001')}"
     report = {
-        "mode": "running_stack_without_model",
+        "mode": "running_stack_with_review_model",
         "checks": [],
         "web_url": web,
         "api_url": api,
@@ -149,7 +149,7 @@ def main():
             data={"csrfmiddlewaretoken": csrf(client)},
         )
         assert response.status_code == 302
-        passed("postgres_redis_worker_completed_import")
+        passed("worker_completed_import")
         analysis = job_id(
             client.post(
                 f"/engine/jobs/{imported}/analyze/",

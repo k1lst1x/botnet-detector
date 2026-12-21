@@ -5,7 +5,12 @@
   const tick = async () => {
     for (const row of rows) {
       try {
-        const r = await fetch(row.dataset.poll, {headers: {Accept: "application/json"}});
+        const options = {headers: {Accept: "application/json"}};
+        if (row.matches("tr")) {
+          options.method = "POST";
+          options.headers["X-CSRFToken"] = document.querySelector("[name=csrfmiddlewaretoken]").value;
+        }
+        const r = await fetch(row.dataset.poll, options);
         const {status} = await r.json();
         if (status === "completed" || status === "failed") return location.reload();
       } catch (e) { /* keep waiting */ }

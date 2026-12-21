@@ -133,3 +133,9 @@ details { margin-top: 8px; } summary { cursor: pointer; }
 .flash.warning { background: var(--mid-soft); color: var(--mid); }
 .flash.info { background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
 @media (max-width: 920px) { .lbl-layout { grid-template-columns: 1fr; } .lbl-sidebar { position: static; max-height: 260px; } .lbl-split { grid-template-columns: 1fr; } }
+
+/* Keep wide result tables scrollable within narrow screens. */
+@media (max-width: 860px) {
+  table.tbl { display: block; max-width: 100%; overflow-x: auto; }
+  .grid2 > *, .card { min-width: 0; }
+}

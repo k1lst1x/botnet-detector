@@ -47,6 +47,7 @@ def analyze_dataset(data, model):
     for post in data.posts:
         grouped[(post.platform, post.author_id)].append(post)
     results = []
+    eligible = []
     for account in data.accounts:
         posts = grouped[account.key]
         status = model.status()
@@ -77,40 +78,7 @@ def analyze_dataset(data, model):
             ):
                 decision = "insufficient_data"
             else:
-                score = model.predict([row])[0]
-                decision = ("needs_review" if model.bundle.get("decision_policy") == "review_only"
-                            else "bot" if score >= model.bundle["threshold"] else "human")
-                if model.bundle.get("decision_policy") == "review_queue":
-                    decision = review_decision(score, model.bundle["threshold"])
-                    warnings.append("uncalibrated_score")
-                warnings.append(
-                    "threads_quality_unverified"
-                    if account.platform == "threads"
-                    else "uncalibrated_score"
-                )
-                # Contributions from the actual booster, not population deviation.
-                from xgboost import DMatrix
-                from .model import matrix
-
-                pipe = model.bundle["model"]
-                X = pipe.steps[0][1].transform(matrix([row], model.bundle["features"]))
-                contrib = (
-                    pipe.steps[-1][1]
-                    .get_booster()
-                    .predict(DMatrix(X), pred_contribs=True)[0][:-1]
-                )
-                explanation = [
-                    {
-                        "feature": name,
-                        "contribution_log_odds": float(value),
-                        "value": row[name],
-                    }
-                    for name, value in sorted(
-                        zip(model.bundle["features"], contrib),
-                        key=lambda pair: abs(pair[1]),
-                        reverse=True,
-                    )[:5]
-                ]
+                eligible.append(len(results))
         coverage = {
             "posts": len(posts),
             "sampled_posts": len(selected),
@@ -138,6 +106,8 @@ def analyze_dataset(data, model):
                 "observed_window": data.observation.model_dump(mode="json"),
             }
         )
+    if eligible:
+        _score_rows(results, eligible, model)
     from .coactivity import group_summary
     from .coordination import coordination_summary
 
@@ -160,3 +130,40 @@ def analyze_dataset(data, model):
         "groups": {k: v for k, v in groups.items() if k not in ("account_group", "coordination_score")},
         "coordination": coordination_summary(data),
     }
+
+
+def _score_rows(results, indices, model):
+    from xgboost import DMatrix
+    from .model import matrix
+
+    bundle = model.bundle
+    names = bundle["features"]
+    pipe = bundle["model"]
+    threshold = bundle["threshold"]
+    policy = bundle.get("decision_policy")
+    for offset in range(0, len(indices), 512):
+        batch = [results[i] for i in indices[offset:offset + 512]]
+        rows = [item["features"] for item in batch]
+        scores = model.predict(rows)
+        transformed = pipe.steps[0][1].transform(matrix(rows, names))
+        contributions = pipe.steps[-1][1].get_booster().predict(
+            DMatrix(transformed, nthread=1), pred_contribs=True
+        )
+        for item, score, values in zip(batch, scores, contributions, strict=True):
+            item["score"] = score
+            item["threshold"] = threshold
+            if policy == "review_queue":
+                item["decision"] = review_decision(score, threshold)
+                item["warnings"].append("uncalibrated_score")
+            elif policy == "review_only":
+                item["decision"] = "needs_review"
+            else:
+                item["decision"] = "bot" if score >= threshold else "human"
+            warning = "threads_quality_unverified" if item["platform"] == "threads" else "uncalibrated_score"
+            if warning not in item["warnings"]:
+                item["warnings"].append(warning)
+            item["explanation"] = [
+                {"feature": name, "contribution_log_odds": float(value), "value": item["features"][name]}
+                for name, value in sorted(zip(names, values[:-1], strict=True),
+                                          key=lambda pair: abs(pair[1]), reverse=True)[:5]
+            ]

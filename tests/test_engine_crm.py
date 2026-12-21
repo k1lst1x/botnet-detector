@@ -213,3 +213,34 @@ def test_status_endpoint_is_owner_scoped(client):
         assert client.get("/engine/jobs/j/status/").json() == {"status": "running"}
     client.force_login(get_user_model().objects.create_user("other"))
     assert client.get("/engine/jobs/j/status/").status_code == 404
+
+
+@pytest.mark.django_db
+def test_crm_pagination_preserves_position_and_notes(client):
+    owner = get_user_model().objects.create_user("pages")
+    client.force_login(owner)
+    EngineAccount.objects.bulk_create([
+        EngineAccount(owner=owner, platform="threads", external_user_id=str(i))
+        for i in range(501)
+    ])
+    page = client.get("/engine/accounts/?page=11").context["accounts"]
+    assert page.paginator.count == 501 and len(page) == 1
+    pk = page[0].pk
+    response = client.post(f"/engine/accounts/{pk}/", {"page": "11", "label": "bot", "notes": "keep"})
+    assert response.url == f"/engine/accounts/?page=11#account-{pk}"
+    assert EngineAccount.objects.get(pk=pk).notes == "keep"
+
+
+@pytest.mark.django_db
+def test_list_does_not_block_on_analysis_transfer(client):
+    owner = get_user_model().objects.create_user("sync")
+    client.force_login(owner)
+    job = EngineJob.objects.create(owner=owner, job_id="sync", kind="analysis")
+    with patch("core.engine_views.EngineClient.get") as get:
+        assert client.get("/engine/").status_code == 200
+        get.assert_not_called()
+        get.side_effect = [{"status": "completed"}, {"results": [ROW]}]
+        assert client.post("/engine/jobs/sync/status/").json()["status"] == "completed"
+    job.refresh_from_db()
+    assert job.status == "completed"
+    assert EngineAccount.objects.filter(owner=owner, source_job=job).count() == 1

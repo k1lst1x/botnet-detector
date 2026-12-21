@@ -1,7 +1,9 @@
 import uuid
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Case, F, When
 from django.http import JsonResponse
@@ -14,7 +16,6 @@ from .models import EngineAccount, EngineGroup, EngineJob
 from .presentation import account_card, details_from_row
 
 
-POLLED_JOBS = 10
 SHOWN_RESULTS = 200
 
 
@@ -30,12 +31,6 @@ def _remember(owner, result, kind, title="", source=None):
 @login_required
 def jobs(request):
     listed = list(EngineJob.objects.filter(owner=request.user).select_related("source")[:100])
-    client = EngineClient(request.user)
-    try:
-        for job in [j for j in listed if j.is_active][:POLLED_JOBS]:
-            _sync(request.user, job, client)
-    except EngineClientError as exc:
-        messages.error(request, str(exc))
     return render(
         request,
         "core/engine_jobs.html",
@@ -110,41 +105,33 @@ def _save_groups(owner, job, summary):
     return saved
 
 
+@transaction.atomic
 def _save_results(owner, job, result):
+    # Serialize CRM imports per owner. Manual notes and labels are never upserted.
+    get_user_model().objects.select_for_update().get(pk=owner.pk)
     groups = _save_groups(owner, job, result.get("groups") or {})
+    newer = set(EngineAccount.objects.filter(
+        owner=owner, source_job__created_at__gt=job.created_at
+    ).values_list("platform", "external_user_id"))
+    records = {}
     for row in result["results"]:
-        identity = {
-            "owner": owner,
-            "platform": row["platform"],
-            "external_user_id": row["external_user_id"],
-        }
-        with transaction.atomic():
-            current = (
-                EngineAccount.objects.select_for_update(of=("self",))
-                .select_related("source_job")
-                .filter(**identity)
-                .first()
-            )
-            if (
-                current
-                and current.source_job
-                and current.source_job.created_at > job.created_at
-            ):
-                continue
-            EngineAccount.objects.update_or_create(
-                **identity,
-                defaults={
-                    "username": row.get("username") or "",
-                    "score": row["score"],
-                    "decision": row["decision"],
-                    "model_version": row.get("model_version") or "",
-                    "source_job": job,
-                    "queue": row.get("queue") or "",
-                    "group": groups.get((row.get("group") or {}).get("group_id")),
-                    "coordination_score": (row.get("group") or {}).get("coordination_score"),
-                    "details": details_from_row(row),
-                },
-            )
+        key = row["platform"], row["external_user_id"]
+        if key in newer:
+            continue
+        group = row.get("group") or {}
+        records[key] = EngineAccount(
+            owner=owner, platform=key[0], external_user_id=key[1],
+            username=row.get("username") or "", score=row["score"], decision=row["decision"],
+            model_version=row.get("model_version") or "", source_job=job, queue=row.get("queue") or "",
+            group=groups.get(group.get("group_id")), coordination_score=group.get("coordination_score"),
+            details=details_from_row(row),
+        )
+    EngineAccount.objects.bulk_create(
+        list(records.values()), batch_size=250, update_conflicts=True,
+        unique_fields=["owner", "platform", "external_user_id"],
+        update_fields=["username", "score", "decision", "model_version", "source_job",
+                       "queue", "group", "coordination_score", "details", "updated_at"],
+    )
 
 
 def _sync(owner, job, client, force=False):
@@ -157,7 +144,16 @@ def _sync(owner, job, client, force=False):
         return
     state = client.get(f"/v1/jobs/{job.job_id}")
     if job.kind == "analysis" and state["status"] == "completed":
-        _save_results(owner, job, client.get(f"/v1/analyses/{job.job_id}"))
+        result = client.get(f"/v1/analyses/{job.job_id}")
+        with transaction.atomic():
+            # Acquire a write lock before reading CRM rows, including on SQLite.
+            pending = EngineJob.objects.filter(pk=job.pk, owner=owner)
+            if not force:
+                pending = pending.exclude(status="completed")
+            if pending.update(status="completed", error=""):
+                _save_results(owner, job, result)
+        job.status, job.error = "completed", ""
+        return result
     job.status = state["status"]
     job.error = state.get("error") or ""
     job.save(update_fields=["status", "error"])
@@ -186,9 +182,9 @@ def detail(request, job_id):
     context = {"job": job, "submission_key": str(uuid.uuid4()), "unavailable": False,
                "analyses": job.analyses.filter(owner=request.user)}
     try:
-        _sync(request.user, job, client)
+        synced = _sync(request.user, job, client)
         if job.kind == "analysis" and job.status == "completed":
-            result = client.get(f"/v1/analyses/{job.job_id}")
+            result = synced or client.get(f"/v1/analyses/{job.job_id}")
             groups = {g.group_id: g for g in EngineGroup.objects.filter(owner=request.user, source_job=job)}
             context.update(
                 rows=_result_rows(result, groups), total=len(result["results"]),
@@ -201,11 +197,14 @@ def detail(request, job_id):
 
 @login_required
 def status(request, job_id):
-    """Polled by the page while a job runs; reads only."""
+    """GET reads status. The jobs list uses CSRF-protected POST to sync in the background."""
     job = get_object_or_404(EngineJob, job_id=job_id, owner=request.user)
     if not job.is_active:
         return JsonResponse({"status": job.status})
     try:
+        if request.method == "POST":
+            _sync(request.user, job, EngineClient(request.user))
+            return JsonResponse({"status": job.status})
         return JsonResponse({"status": EngineClient(request.user).get(f"/v1/jobs/{job.job_id}")["status"]})
     except EngineClientError:
         return JsonResponse({"status": "unavailable"}, status=503)
@@ -251,8 +250,8 @@ def accounts(request):
     return render(
         request,
         "core/engine_accounts.html",
-        {"accounts": EngineAccount.objects.filter(owner=request.user)
-         .select_related("group", "source_job").order_by(queue_first, F("score").desc(nulls_last=True), "pk")[:500]},
+        {"accounts": Paginator(EngineAccount.objects.filter(owner=request.user)
+         .select_related("group", "source_job").order_by(queue_first, F("score").desc(nulls_last=True), "pk"), 50).get_page(request.GET.get("page"))},
     )
 
 
@@ -287,4 +286,6 @@ def label(request, pk):
         account.notes = request.POST.get("notes", "")[:10000]
         account.save(update_fields=["label", "notes", "updated_at"])
         messages.success(request, "Разметка сохранена")
-    return redirect(f"{reverse('engine_accounts')}#account-{account.pk}")
+    page = request.POST.get("page", "")
+    query = f"?page={page}" if page.isascii() and page.isdigit() else ""
+    return redirect(f"{reverse('engine_accounts')}{query}#account-{account.pk}")

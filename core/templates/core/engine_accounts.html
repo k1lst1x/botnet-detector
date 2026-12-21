@@ -2,10 +2,18 @@
 {% block title %}Моя CRM{% endblock %}
 {% block content %}
 <section class="head"><div><p class="eyebrow">аккаунты · ручная разметка</p><h1>Моя CRM</h1></div><a href="{% url 'engine_jobs' %}" class="btn">Новый анализ</a></section>
+{% if accounts.has_other_pages %}
+<nav class="inline">
+{% if accounts.has_previous %}<a class="btn ghost" href="?page={{ accounts.previous_page_number }}">Назад</a>{% endif %}
+<span>{{ accounts.start_index }}–{{ accounts.end_index }} из {{ accounts.paginator.count }}</span>
+{% if accounts.has_next %}<a class="btn ghost" href="?page={{ accounts.next_page_number }}">Далее</a>{% endif %}
+<form method="get"><input type="number" name="page" aria-label="Страница" min="1" max="{{ accounts.paginator.num_pages }}" value="{{ accounts.number }}"><button class="btn ghost">Перейти</button></form>
+</nav>
+{% endif %}
 {% for account in accounts %}<section class="card acc" id="account-{{ account.pk }}"><div>
 {% include "core/_account.html" with card=account.card group=account.group %}
 <p class="small muted">{% if account.source_job %}<a href="{% url 'engine_job' account.source_job.job_id %}">Проверка от {{ account.source_job.created_at|date:"d.m.Y H:i" }}{% if account.source_job.title %} · {{ account.source_job.title }}{% endif %}</a>{% endif %}{% if account.model_version %} · модель {{ account.model_version }}{% endif %}</p></div>
-<form method="post" action="{% url 'engine_label' account.pk %}" class="stack">{% csrf_token %}
+<form method="post" action="{% url 'engine_label' account.pk %}" class="stack">{% csrf_token %}<input type="hidden" name="page" value="{{ accounts.number }}">
 <label>Ручная метка <select name="label"><option value="unknown" {% if account.label == 'unknown' %}selected{% endif %}>Не определено</option><option value="human" {% if account.label == 'human' %}selected{% endif %}>Человек</option><option value="bot" {% if account.label == 'bot' %}selected{% endif %}>Бот</option></select></label>
 <label>Заметки <textarea name="notes" maxlength="10000" rows="4">{{ account.notes }}</textarea></label><button class="btn ghost">Сохранить разметку</button></form></section>
 {% empty %}<section class="card">Аккаунтов пока нет. Загрузите публикации и запустите проверку.</section>{% endfor %}
