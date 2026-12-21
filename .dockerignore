@@ -8,3 +8,13 @@ __pycache__
 data/raw
 data/processed
 media
+
+# Private pilot files must not enter the build context.
+**/reviewer-*.xlsx
+**/llm-annotator.xlsx
+**/coordinator-key.json
+**/adjudicated.json
+**/threads-adjudicated.xlsx
+**/threads-labeling-report.*
+**/*.sqlite3-shm
+**/*.sqlite3-wal
