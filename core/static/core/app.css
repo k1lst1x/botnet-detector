@@ -101,7 +101,7 @@ textarea { resize: vertical; }
 .meter { margin: 10px 0 14px; } .meter .bar { position: relative; overflow: visible; margin-bottom: 6px; background: var(--line); }
 .meter .bar i.human { background: var(--ok); } .meter .bar b { position: absolute; top: -4px; width: 2px; height: 14px; background: var(--ink); }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 12px 0; }
-.facts div { background: var(--bg); border-radius: 8px; padding: 8px 10px; font-weight: 500; } .facts span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+.facts div { background: var(--bg); border-radius: 8px; padding: 8px 10px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; } .facts span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
 .why { list-style: none; padding: 0; margin: 0 0 12px; } .why li { padding: 4px 0; }
 .why span { display: inline-block; width: 130px; font-size: 13px; } .why .up { color: var(--accent); } .why .down { color: var(--ok); }
 details { margin-top: 8px; } summary { cursor: pointer; }
