@@ -90,6 +90,7 @@ def read_import(content: str, format: str) -> Dataset:
                 is_repost=_boolean(row.get("is_repost")),
                 is_quote=_boolean(row.get("is_quote")),
                 has_media=_boolean(row.get("has_media")),
+                thread_id=str(row.get("thread_id") or row.get("root_post_id") or "") or None,
             )
         )
         if len(posts) > 100000 or len(accounts) > 10000:

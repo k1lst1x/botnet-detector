@@ -7,6 +7,7 @@
 <span class="small muted">Индекс подозрительности {{ card.score }} из 1{% if card.threshold %} · проверка в первую очередь от {{ card.threshold }}{% endif %}</span></div>{% endif %}
 {% if card.facts %}<div class="facts">{% for f in card.facts %}<div><span>{{ f.label }}</span>{{ f.value }}</div>{% endfor %}</div>{% endif %}
 {% if card.reasons %}<h3>Почему такая оценка</h3><ul class="why">{% for r in card.reasons %}<li><span class="{% if r.up %}up{% else %}down{% endif %}">{% if r.up %}↑ подозрительнее{% else %}↓ спокойнее{% endif %}</span> {{ r.label }}: <b>{{ r.value }}</b></li>{% endfor %}</ul>{% endif %}
+{% if card.reply_sync %}<p class="small">Несколько раз отвечал рядом по времени с одними и теми же аккаунтами в разных ветках. Это повод проверить координацию, а не признак бота.</p>{% endif %}
 {% if card.incomplete %}<p class="small muted">История публикаций неполная, часть поведения могла не попасть в оценку.</p>{% endif %}
 {% if card.posts %}<details><summary>Последние публикации</summary><ul class="posts">{% for p in card.posts %}<li><span class="small muted">{{ p.created_at|slice:":10" }}</span><p>{{ p.text }}</p></li>{% endfor %}</ul></details>{% endif %}
 {% if card.features %}<details><summary>Все признаки</summary><table class="tbl compact">{% for f in card.features %}<tr><td>{{ f.label }}</td><td>{{ f.value }}</td></tr>{% endfor %}</table></details>{% endif %}

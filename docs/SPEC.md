@@ -60,7 +60,7 @@ Threads требует отдельной проверки (раздел 8.3).
 - `AccountSnapshot`: platform, external_user_id, username, collected_at, created_at, followers, following,
   biography, has_avatar, display_name, avatar_default, available_fields;
 - `Post`: external_post_id, author_id, created_at (UTC), text, is_reply, is_repost, is_quote, has_media,
-  targets (адресаты), urls;
+  targets (адресаты), urls, thread_id (корневая публикация ветки, если известна);
 - `Observation`: start, end, source, complete, truncated, query.
 
 ### 3.2 Модель аккаунта
@@ -94,6 +94,7 @@ Threads требует отдельной проверки (раздел 8.3).
 | F-25 | Для группы показываются размер, плотность, связность, участники, общие объекты | ✅ |
 | F-26 | Очередь «аккаунт ИЛИ группа»: аккаунт в отмеченной группе получает приоритет, его оценка не меняется | ✅ |
 | F-27 | Синхронность во времени: пары аккаунтов, публикующих в одних 10-минутных окнах (`engine/coordination.py`) | 🟡 считается и отдаётся API, в группы и CRM не входит |
+| F-29 | Совместные ответы: пары аккаунтов, ответивших с разницей до 5 минут в трёх и более ветках (`engine/reply_sync.py`); предупреждение в карточке, очередь не меняется | 🟡 порог выбран на одном случае ([отчёт](reports/2026-12-24-threads-reply-sync.md)) |
 | F-28 | Оценка координации не выдаётся за вероятность бота | ✅ |
 
 Связность группы = 2·рёбра / (размер · min(10, размер − 1)).
