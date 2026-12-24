@@ -110,8 +110,11 @@ def analyze_dataset(data, model):
         _score_rows(results, eligible, model)
     from .coactivity import group_summary
     from .coordination import coordination_summary
+    from .reply_sync import reply_sync_summary
 
     groups = group_summary(data)
+    reply_sync = reply_sync_summary(data)
+    synced = {key for members in reply_sync["clusters"] for key in members}
     flagged = {g["group_id"]: g for g in groups["groups"] if g["flagged"]}
     for row in results:
         key = f"{row['platform']}:{row['external_user_id']}"
@@ -124,11 +127,14 @@ def analyze_dataset(data, model):
         row["queue"] = review_queue(row["decision"], group_id in flagged)
         if group_id in flagged:
             row["warnings"].append("coordinated_group")
+        if key in synced:
+            row["warnings"].append("reply_sync")
     return {
         "results": results,
         "model": model.status(),
         "groups": {k: v for k, v in groups.items() if k not in ("account_group", "coordination_score")},
         "coordination": coordination_summary(data),
+        "reply_sync": reply_sync,
     }
 
 

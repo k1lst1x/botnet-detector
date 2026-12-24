@@ -193,4 +193,5 @@ def account_card(details, *, platform, external_user_id, username, decision, sco
         "features": feature_rows(features),
         "posts": activity.get("recent") or [],
         "incomplete": coverage.get("complete") is False,
+        "reply_sync": "reply_sync" in (details.get("warnings") or []),
     }
